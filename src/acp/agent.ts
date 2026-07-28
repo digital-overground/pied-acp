@@ -27,7 +27,14 @@ import { getAuthMethods } from './auth.js'
 import { SessionManager, type PiAcpSession } from './session.js'
 import { SessionStore } from './session-store.js'
 import { PiRpcProcess } from '../pi-rpc/process.js'
+import {
+  PI_ACP_CLIENT_MESSAGE_ID_META,
+  PI_ACP_TREE_COMMAND,
+  PI_ACP_TREE_REWIND_CAPABILITY,
+  PI_ACP_TREE_REWIND_METHOD
+} from '../pi-rpc/tree-command.js'
 import { listPiSessions, findPiSession } from './pi-sessions.js'
+import { activeUserMessageEntryIds } from './pi-session-tree.js'
 import { normalizePiAssistantText, normalizePiMessageText } from './translate/pi-messages.js'
 import { toolResultToText } from './translate/pi-tools.js'
 import {
@@ -99,6 +106,10 @@ function builtinAvailableCommands(): AvailableCommand[] {
     {
       name: 'changelog',
       description: 'Show pi changelog'
+    },
+    {
+      name: 'tree',
+      description: 'Navigate the Pi session tree and continue from an earlier point'
     }
   ]
 }
@@ -125,6 +136,7 @@ export class PiAcpAgent implements ACPAgent {
   private readonly sessions = new SessionManager()
   private readonly store = new SessionStore()
   private readonly restoringSessions = new Map<string, Promise<PiAcpSession>>()
+  private supportsFormElicitation = false
 
   dispose(): void {
     this.sessions.disposeAll()
@@ -215,6 +227,7 @@ export class PiAcpAgent implements ACPAgent {
         cwd,
         mcpServers: opts?.mcpServers ?? [],
         conn: this.conn,
+        supportsFormElicitation: this.supportsFormElicitation,
         proc,
         fileCommands
       })
@@ -238,12 +251,13 @@ export class PiAcpAgent implements ACPAgent {
     // We currently only support ACP protocol version 1.
     const supportedVersion = 1
     const requested = params.protocolVersion
+    this.supportsFormElicitation = params.clientCapabilities?.elicitation?.form != null
 
     return {
       protocolVersion: requested === supportedVersion ? requested : supportedVersion,
       agentInfo: {
-        name: pkg.name ?? 'pi-acp',
-        title: 'pi ACP adapter',
+        name: 'pied-acp',
+        title: 'pied ACP',
         version: pkg.version ?? '0.0.0'
       },
       // Zed currently uses ClientCapabilities._meta["terminal-auth"] to decide whether to show
@@ -264,6 +278,9 @@ export class PiAcpAgent implements ACPAgent {
           // Enables a native session picker in clients that support it.
           list: {},
           delete: {}
+        },
+        _meta: {
+          [PI_ACP_TREE_REWIND_CAPABILITY]: true
         }
       }
     }
@@ -284,6 +301,7 @@ export class PiAcpAgent implements ACPAgent {
       cwd: params.cwd,
       mcpServers: params.mcpServers,
       conn: this.conn,
+      supportsFormElicitation: this.supportsFormElicitation,
       fileCommands,
       piCommand: process.env.PI_ACP_PI_COMMAND
     })
@@ -390,7 +408,10 @@ export class PiAcpAgent implements ACPAgent {
 
     // Try to send it immediately after session/new returns; if the client ignores it,
     // it will still be emitted as the first chunk of the first prompt.
-    if (preludeText) setTimeout(() => session.sendStartupInfoIfPending(), 0)
+    setTimeout(() => {
+      if (preludeText) session.sendStartupInfoIfPending()
+      void session.sendUsageUpdate()
+    }, 0)
 
     // Advertise slash commands (ACP: available_commands_update)
     // Important: some clients (e.g. Zed) will ignore notifications for an unknown sessionId.
@@ -448,6 +469,31 @@ export class PiAcpAgent implements ACPAgent {
       const cmd = space === -1 ? trimmed.slice(1) : trimmed.slice(1, space)
       const argsString = space === -1 ? '' : trimmed.slice(space + 1)
       const args = parseCommandArgs(argsString)
+
+      if (cmd === 'tree') {
+        try {
+          const data = (await session.proc.getCommands()) as {
+            commands?: Array<{ name?: unknown }>
+          }
+          const commandAvailable = data.commands?.some(command => command.name === PI_ACP_TREE_COMMAND) ?? false
+          if (!commandAvailable) {
+            throw new Error('The bundled Pi tree extension did not load.')
+          }
+
+          await session.proc.prompt(`/${PI_ACP_TREE_COMMAND}`)
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : String(error)
+          await this.conn.sessionUpdate({
+            sessionId: session.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: `Tree navigation failed: ${message}` }
+            }
+          })
+        }
+
+        return { stopReason: 'end_turn' }
+      }
 
       if (cmd === 'compact') {
         const customInstructions = args.join(' ').trim() || undefined
@@ -882,7 +928,11 @@ export class PiAcpAgent implements ACPAgent {
       }
     }
 
-    const result = await session.prompt(message, images)
+    const clientMessageId =
+      typeof params._meta?.[PI_ACP_CLIENT_MESSAGE_ID_META] === 'string'
+        ? params._meta[PI_ACP_CLIENT_MESSAGE_ID_META]
+        : undefined
+    const result = await session.prompt(message, images, clientMessageId)
 
     // ACP StopReason does not include "error"; if pi fails we map to end_turn for now,
     // unless we know this was a cancellation.
@@ -896,6 +946,22 @@ export class PiAcpAgent implements ACPAgent {
     const session = this.sessions.maybeGet(params.sessionId)
     if (!session) return
     await session.cancel()
+  }
+
+  async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (method !== PI_ACP_TREE_REWIND_METHOD) {
+      throw RequestError.methodNotFound(method)
+    }
+
+    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : null
+    const clientMessageId = typeof params.clientMessageId === 'string' ? params.clientMessageId : null
+    if (!sessionId || !clientMessageId) {
+      throw RequestError.invalidParams('sessionId and clientMessageId are required.')
+    }
+
+    const session = await this.restoreSession(sessionId)
+    await session.proc.rewindClientMessage(clientMessageId)
+    return { rewound: true }
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
@@ -966,6 +1032,8 @@ export class PiAcpAgent implements ACPAgent {
     // Replay full conversation history.
     const data = (await proc.getMessages()) as any
     const messages = Array.isArray(data?.messages) ? data.messages : []
+    const userMessageEntryIds = activeUserMessageEntryIds(stored.sessionFile)
+    let userMessageIndex = 0
 
     for (const m of messages) {
       const role = String(m?.role ?? '')
@@ -973,14 +1041,26 @@ export class PiAcpAgent implements ACPAgent {
       if (role === 'user') {
         const text = normalizePiMessageText(m?.content)
         if (text) {
+          const messageId = userMessageEntryIds[userMessageIndex]
           await this.conn.sessionUpdate({
             sessionId: session.sessionId,
             update: {
               sessionUpdate: 'user_message_chunk',
-              content: { type: 'text', text }
+              content: { type: 'text', text },
+              ...(messageId
+                ? {
+                    messageId,
+                    _meta: {
+                      piAcp: {
+                        clientMessageId: messageId
+                      }
+                    }
+                  }
+                : {})
             }
           })
         }
+        userMessageIndex += 1
       }
 
       if (role === 'assistant') {

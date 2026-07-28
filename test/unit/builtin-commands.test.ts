@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PiAcpAgent } from '../../src/acp/agent.js'
+import {
+  PI_ACP_TREE_COMMAND,
+  PI_ACP_TREE_REWIND_METHOD
+} from '../../src/pi-rpc/tree-command.js'
 import { FakeAgentSideConnection, FakePiRpcProcess, asAgentConn } from '../helpers/fakes.js'
 
 class FakeSessions {
@@ -57,4 +61,53 @@ test('PiAcpAgent: /name sets session display name adapter-side', async () => {
 
   const last = conn.updates.at(-1)
   assert.match((last as any).update.content.text, /Session name set: My Session/)
+})
+
+test('PiAcpAgent: /tree invokes the bundled Pi tree command adapter-side', async () => {
+  const conn = new FakeAgentSideConnection()
+  const proc = new FakePiRpcProcess() as any
+  proc.commands = { commands: [{ name: PI_ACP_TREE_COMMAND }] }
+
+  const agent = new PiAcpAgent(asAgentConn(conn))
+  ;(agent as any).sessions = new FakeSessions({ sessionId: 's1', proc, fileCommands: [] }) as any
+
+  const res = await agent.prompt({
+    sessionId: 's1',
+    prompt: [{ type: 'text', text: '/tree' }]
+  } as any)
+
+  assert.equal(res.stopReason, 'end_turn')
+  assert.deepEqual(proc.prompts, [{ message: `/${PI_ACP_TREE_COMMAND}`, attachments: [] }])
+})
+
+test('PiAcpAgent: /tree does not send an unloaded internal command to the model', async () => {
+  const conn = new FakeAgentSideConnection()
+  const proc = new FakePiRpcProcess() as any
+
+  const agent = new PiAcpAgent(asAgentConn(conn))
+  ;(agent as any).sessions = new FakeSessions({ sessionId: 's1', proc, fileCommands: [] }) as any
+
+  const res = await agent.prompt({
+    sessionId: 's1',
+    prompt: [{ type: 'text', text: '/tree' }]
+  } as any)
+
+  assert.equal(res.stopReason, 'end_turn')
+  assert.equal(proc.prompts.length, 0)
+  assert.match((conn.updates.at(-1) as any).update.content.text, /tree extension did not load/i)
+})
+
+test('PiAcpAgent: tree rewind extension method delegates to Pi', async () => {
+  const conn = new FakeAgentSideConnection()
+  const proc = new FakePiRpcProcess()
+  const agent = new PiAcpAgent(asAgentConn(conn))
+  ;(agent as any).sessions = new FakeSessions({ sessionId: 's1', proc, fileCommands: [] }) as any
+
+  const response = await agent.extMethod(PI_ACP_TREE_REWIND_METHOD, {
+    sessionId: 's1',
+    clientMessageId: 'zed-message-1'
+  })
+
+  assert.deepEqual(response, { rewound: true })
+  assert.deepEqual(proc.rewoundClientMessages, ['zed-message-1'])
 })

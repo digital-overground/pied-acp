@@ -1,6 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import * as readline from 'node:readline'
+import { fileURLToPath } from 'node:url'
 import { getPiCommand, shouldUseShellForPiCommand } from './command.js'
+import { PI_ACP_MARK_CLIENT_MESSAGE_COMMAND, PI_ACP_REWIND_CLIENT_MESSAGE_COMMAND } from './tree-command.js'
 
 export class PiRpcSpawnError extends Error {
   /** Underlying spawn error code, e.g. ENOENT, EACCES */
@@ -76,6 +79,16 @@ type SpawnParams = {
   sessionPath?: string
 }
 
+function treeExtensionPath(): string {
+  const bundledPath = fileURLToPath(new URL('./pi-tree-extension.js', import.meta.url))
+  if (existsSync(bundledPath)) return bundledPath
+
+  const sourcePath = fileURLToPath(new URL('../pi-extension/tree.ts', import.meta.url))
+  if (existsSync(sourcePath)) return sourcePath
+
+  throw new PiRpcSpawnError('Could not locate the bundled pi-acp tree extension.')
+}
+
 export class PiRpcProcess {
   private readonly child: ChildProcessWithoutNullStreams
   private readonly pending = new Map<string, { resolve: (v: PiRpcResponse) => void; reject: (e: unknown) => void }>()
@@ -134,7 +147,7 @@ export class PiRpcProcess {
     // - themes are irrelevant in rpc mode and can be noisy/slow to load.
     // Keep extensions + prompt templates enabled because ACP users may rely on them
     // (e.g. MCP extensions, prompt templates for workflows).
-    const args = ['--mode', 'rpc', '--no-themes']
+    const args = ['--mode', 'rpc', '--no-themes', '--extension', treeExtensionPath()]
     if (params.sessionPath) args.push('--session', params.sessionPath)
 
     const child = spawn(cmd, args, {
@@ -233,6 +246,14 @@ export class PiRpcProcess {
   async prompt(message: string, images: unknown[] = []): Promise<void> {
     const res = await this.request({ type: 'prompt', message, images })
     if (!res.success) throw new Error(`pi prompt failed: ${res.error ?? JSON.stringify(res.data)}`)
+  }
+
+  async markClientMessage(clientMessageId: string): Promise<void> {
+    await this.prompt(`/${PI_ACP_MARK_CLIENT_MESSAGE_COMMAND} ${clientMessageId}`)
+  }
+
+  async rewindClientMessage(clientMessageId: string): Promise<void> {
+    await this.prompt(`/${PI_ACP_REWIND_CLIENT_MESSAGE_COMMAND} ${clientMessageId}`)
   }
 
   async abort(): Promise<void> {
