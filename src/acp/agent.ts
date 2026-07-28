@@ -67,6 +67,8 @@ type AdvertisedModel = {
 
 const MODEL_CONFIG_ID = 'model'
 const THOUGHT_LEVEL_CONFIG_ID = 'thought_level'
+const PIED_ACP_RELEASE_REPO = process.env.PI_ACP_RELEASE_REPO ?? 'digital-overground/pied-acp'
+const UPDATE_CHECK_TIMEOUT_MS = 800
 
 function builtinAvailableCommands(): AvailableCommand[] {
   return [
@@ -370,7 +372,7 @@ export class PiAcpAgent implements ACPAgent {
     })
 
     const quietStartup = getQuietStartup(params.cwd)
-    const updateNotice = buildUpdateNotice()
+    const updateNotice = await buildUpdateNotice()
 
     // If quietStartup is enabled, suppress the full "startup info" prelude, but still surface
     // the "New version available" notice (if any) since it's high-signal and actionable.
@@ -1536,7 +1538,48 @@ function compareSemver(a: string, b: string): number {
   return 0
 }
 
-function buildUpdateNotice(): string | null {
+async function buildUpdateNotice(): Promise<string | null> {
+  if (process.env.PI_ACP_DISABLE_UPDATE_CHECK === 'true') return null
+
+  const notices = [await buildAdapterUpdateNotice(), buildPiUpdateNotice()].filter((notice): notice is string =>
+    Boolean(notice)
+  )
+
+  return notices.length > 0 ? notices.join('\n') : null
+}
+
+async function buildAdapterUpdateNotice(): Promise<string | null> {
+  try {
+    const installed = String(pkg.version ?? '').replace(/^v/i, '')
+    if (!installed || !isSemver(installed)) return null
+
+    const latest = await fetchLatestGitHubReleaseVersion(PIED_ACP_RELEASE_REPO)
+    if (!latest || !isSemver(latest)) return null
+    if (compareSemver(latest, installed) <= 0) return null
+
+    return `New version available: pied ACP v${latest} (installed v${installed}). Run: \`npm install -g https://github.com/${PIED_ACP_RELEASE_REPO}/releases/latest/download/pi-acp.tgz\``
+  } catch {
+    return null
+  }
+}
+
+async function fetchLatestGitHubReleaseVersion(repo: string): Promise<string | null> {
+  const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': `pi-acp/${pkg.version ?? '0.0.0'}`
+    },
+    signal: AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS)
+  })
+
+  if (!response.ok) return null
+
+  const data = (await response.json()) as { tag_name?: unknown }
+  const tagName = typeof data.tag_name === 'string' ? data.tag_name : ''
+  return tagName.replace(/^v/i, '') || null
+}
+
+function buildPiUpdateNotice(): string | null {
   // Best-effort update check against npm registry.
   // Important: keep it fast to not slow down session/new.
   try {
@@ -1559,7 +1602,7 @@ function buildUpdateNotice(): string | null {
     if (!latest || !isSemver(latest)) return null
     if (compareSemver(latest, installed) <= 0) return null
 
-    return `New version available: v${latest} (installed v${installed}). Run: \`npm i -g @earendil-works/pi-coding-agent\``
+    return `New version available: pi coding agent v${latest} (installed v${installed}). Run: \`npm i -g @earendil-works/pi-coding-agent\``
   } catch {
     return null
   }

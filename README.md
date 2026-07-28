@@ -57,7 +57,7 @@ In Zed launch the registry with `zed: acp registry` command and select `pi ACP` 
   }
 ```
 
-#### Using with `npx` (no global install needed, always loads the latest version):
+#### Using with `npx` from npm:
 
 Add the following to your Zed `settings.json`:
 
@@ -72,10 +72,10 @@ Add the following to your Zed `settings.json`:
   }
 ```
 
-#### Global install
+#### Global install from this fork
 
 ```bash
-npm install -g pi-acp
+npm install -g https://github.com/digital-overground/pied-acp/releases/latest/download/pi-acp.tgz
 ```
 
 ```json
@@ -114,6 +114,7 @@ Point your ACP client to the built `dist/index.js`:
 - `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true` advertises ACP `promptCapabilities.embeddedContext` support to the client.
 - Default: unset/any other value means `false`.
 - When disabled, compliant ACP clients should avoid sending embedded `resource` blocks. If they send them anyway, `pi-acp` still degrades gracefully by converting them into plain-text prompt context.
+- `PI_ACP_DISABLE_UPDATE_CHECK=true` disables best-effort startup checks against GitHub releases and the pi npm package.
 
 You can add the environment variable in the Zed settings with:
 
