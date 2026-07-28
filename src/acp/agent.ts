@@ -68,6 +68,7 @@ type AdvertisedModel = {
 const MODEL_CONFIG_ID = 'model'
 const THOUGHT_LEVEL_CONFIG_ID = 'thought_level'
 const PIED_ACP_RELEASE_REPO = process.env.PI_ACP_RELEASE_REPO ?? 'digital-overground/pied-acp'
+const PIED_ACP_RELEASE_TAG_PREFIX = 'pied-v'
 const UPDATE_CHECK_TIMEOUT_MS = 800
 
 function builtinAvailableCommands(): AvailableCommand[] {
@@ -1576,7 +1577,7 @@ async function fetchLatestGitHubReleaseVersion(repo: string): Promise<string | n
 
   const data = (await response.json()) as { tag_name?: unknown }
   const tagName = typeof data.tag_name === 'string' ? data.tag_name : ''
-  return tagName.replace(/^v/i, '') || null
+  return tagName.replace(new RegExp(`^${PIED_ACP_RELEASE_TAG_PREFIX}`, 'i'), '').replace(/^v/i, '') || null
 }
 
 function buildPiUpdateNotice(): string | null {

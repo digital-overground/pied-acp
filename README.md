@@ -112,9 +112,9 @@ Skill commands can be enabled in Pi settings and appear as `/skill:skill-name` i
 
 ## Releases and Updates
 
-Pied ACP uses its own semantic version stream. The package version lives in [package.json](./package.json), and release tags must match it as `vMAJOR.MINOR.PATCH`.
+Pied ACP uses its own semantic version stream. The package version lives in [package.json](./package.json), and release tags must match it as `pied-vMAJOR.MINOR.PATCH`.
 
-Publishing a tag such as `v1.0.0` runs the GitHub release workflow, builds and tests the adapter, packs `pi-acp.tgz`, and uploads it to [GitHub Releases](https://github.com/digital-overground/pied-acp/releases).
+Publishing a tag such as `pied-v1.0.0` runs the GitHub release workflow, builds and tests the adapter, packs `pi-acp.tgz`, and uploads it to [GitHub Releases](https://github.com/digital-overground/pied-acp/releases).
 
 At startup, the adapter checks [digital-overground/pied-acp releases](https://github.com/digital-overground/pied-acp/releases) and the upstream Pi npm package. Set `PI_ACP_DISABLE_UPDATE_CHECK=true` to disable those notices.
 
