@@ -1,84 +1,33 @@
-# pied ACP
+# Pied ACP
 
-pied's ACP ([Agent Client Protocol](https://agentclientprotocol.com/overview/introduction)) adapter for [`pi`](https://github.com/earendil-works/pi) coding agent (fka shitty coding agent). The npm package and executable remain named `pi-acp` for upstream compatibility.
+Pied ACP is Digital Overground's public fork and release stream for `pi-acp`, an [Agent Client Protocol](https://agentclientprotocol.com/overview/introduction) adapter for the [`pi`](https://github.com/earendil-works/pi) coding agent.
 
-`pi-acp` communicates **ACP JSON-RPC 2.0 over stdio** to an ACP client (e.g. Zed editor) and spawns `pi --mode rpc`, bridging requests/events between the two.
-
-## Status
-
-This is an MVP-style adapter intended to be useful today and easy to iterate on. Some ACP features may be not implemented or are not supported (see [Limitations](#limitations)). Development is centered around [Zed](https://zed.dev) editor support, other clients may have varying levels of compatibility.
-
-Expect some minor breaking changes.
-
-## Features
-
-- Streams assistant output as ACP `agent_message_chunk`
-- Maps pi tool execution to ACP `tool_call` / `tool_call_update`
-  - Tool call locations are surfaced when available for ACP clients that support opening the referenced file/context
-  - Relative file paths from pi are resolved against the session cwd before being emitted as ACP tool locations, which enables follow-along features in clients like Zed
-  - For `edit`, `pi-acp` attempts to infer a 1-based line number from a unique `oldText` match in the pre-edit file snapshot and includes it in the emitted tool location when possible
-  - For `edit`, `pi-acp` snapshots the file before the tool runs and emits an ACP **structured diff** (`oldText`/`newText`) on completion when possible
-- Session persistence
-  - pi stores its own sessions in `~/.pi/agent/sessions/...`
-  - `pi-acp` stores a small mapping file at `~/.pi/pi-acp/session-map.json` so `session/load` can reattach to a previous pi session file
-- Slash commands
-  - Loads file-based slash commands compatible with pi’s conventions
-  - Adds a small set of built-in commands for headless/editor usage
-  - Supports skill commands (if enabled in pi settings, they appear as `/skill:skill-name` in the ACP client)
-- Skills are loaded by pi directly and are available in ACP sessions
-- (Zed) `pi-acp` emits “startup info” block into the session (pi version, context, skills, prompts, extensions - similar to `pi` in the terminal). You can disable it by setting `quietStartup: true` in pi settings (`~/.pi/agent/settings.json` or `<project>/.pi/settings.json`). When `quietStartup` is enabled, `pi-acp` will still emit a 'New version available' message if the installed pi version is outdated.
-- (Zed) Session history is supported in Zed starting with [`v0.225.0`](https://zed.dev/releases/preview/0.225.0). Session loading / history maps to pi's session files. Sessions can be resumed both in `pi` and in the ACP client.
-
-## Prerequisites
-
-Make sure pi is installed
-
-```bash
-npm install -g @earendil-works/pi-coding-agent
-```
-
-- Node.js 22+
-- `pi` installed and available on your `PATH` (the adapter runs the `pi` executable)
-- Configure `pi` separately for your model providers/API keys
+The package and executable remain named `pi-acp` for upstream compatibility. The adapter speaks ACP JSON-RPC 2.0 over stdio to clients such as Pied IDE or Zed, starts `pi --mode rpc`, and bridges messages, tool calls, permissions, sessions, and commands between the two.
 
 ## Install
 
-### Add pi-acp to your ACP client, e.g. [Zed](https://zed.dev/docs/agents/external-agents/)
+Install the Pi coding agent first:
 
-#### Using ACP Registry in Zed or other clients that support it:
-
-In Zed launch the registry with `zed: acp registry` command and select `pi ACP` adapter from the list. This will automatically add the agent server configuration to your `settings.json` and keep it up to date:
-
-```json
-  "agent_servers": {
-    "pi-acp": {
-      "type": "registry",
-    },
-  }
+```sh
+npm install -g @earendil-works/pi-coding-agent
 ```
 
-#### Using with `npx` from npm:
+Requirements:
 
-Add the following to your Zed `settings.json`:
+- Node.js 22+
+- `pi` on your `PATH`
+- Pi configured for your model providers and API keys
 
-```json
-  "agent_servers": {
-    "pi": {
-      "type": "custom",
-      "command": "npx",
-      "args": ["-y", "pi-acp"],
-      "env": {}
-    }
-  }
-```
+Install the latest Pied ACP release:
 
-#### Global install from this fork
-
-```bash
+```sh
 npm install -g https://github.com/digital-overground/pied-acp/releases/latest/download/pi-acp.tgz
 ```
 
+Add the adapter to Pied IDE or Zed:
+
 ```json
+{
   "agent_servers": {
     "pi": {
       "type": "custom",
@@ -87,120 +36,116 @@ npm install -g https://github.com/digital-overground/pied-acp/releases/latest/do
       "env": {}
     }
   }
+}
 ```
 
-#### From source
-
-```bash
-npm install
-npm run build
-```
-
-Point your ACP client to the built `dist/index.js`:
+You can also run the registry/npm-published adapter with `npx`; verify the source if you need this fork's release stream specifically:
 
 ```json
+{
   "agent_servers": {
     "pi": {
       "type": "custom",
-      "command": "node",
-      "args": ["/path/to/pi-acp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "pi-acp"],
       "env": {}
     }
   }
+}
 ```
 
-### Environment variables
+## Features
 
-- `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true` advertises ACP `promptCapabilities.embeddedContext` support to the client.
-- Default: unset/any other value means `false`.
-- When disabled, compliant ACP clients should avoid sending embedded `resource` blocks. If they send them anyway, `pi-acp` still degrades gracefully by converting them into plain-text prompt context.
-- `PI_ACP_DISABLE_UPDATE_CHECK=true` disables best-effort startup checks against GitHub releases and the pi npm package.
+- Streams assistant output as ACP `agent_message_chunk`
+- Maps Pi tool execution to ACP `tool_call` and `tool_call_update`
+- Emits file locations and structured edit/write diffs when enough file context is available
+- Persists ACP-to-Pi session mappings in `~/.pi/pi-acp/session-map.json`
+- Loads Pi prompt files from `~/.pi/agent/prompts/**/*.md` and `<cwd>/.pi/prompts/**/*.md`
+- Exposes adapter-side slash commands for editor usage
+- Supports Zed terminal auth metadata through `pi-acp --terminal-login`
+- Checks for newer Pied ACP and Pi releases at startup
+- Supports session history in compatible ACP clients
 
-You can add the environment variable in the Zed settings with:
+## Configuration
+
+Environment variables:
+
+- `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true` advertises ACP embedded resource support.
+- `PI_ACP_DISABLE_UPDATE_CHECK=true` disables startup update checks.
+- `PI_ACP_RELEASE_REPO=owner/repo` checks a different GitHub release repository.
+- `PI_ACP_PI_COMMAND=/path/to/pi` runs a specific Pi executable.
+
+Example:
 
 ```json
+{
   "agent_servers": {
     "pi": {
       "type": "custom",
-      "command": "node",
-      "args": ["/path/to/pi-acp/dist/index.js"],
+      "command": "pi-acp",
+      "args": [],
       "env": {
-          "PI_ACP_ENABLE_EMBEDDED_CONTEXT": "true",
+        "PI_ACP_ENABLE_EMBEDDED_CONTEXT": "true"
       }
     }
   }
+}
 ```
 
-### Slash commands
+## Slash Commands
 
-`pi-acp` supports slash commands:
+Built-in adapter commands:
 
-#### 1) File-based commands (aka prompts)
+- `/compact [instructions...]` - run Pi compaction with optional custom instructions
+- `/autocompact on|off|toggle` - toggle automatic compaction
+- `/export` - export the current session to HTML in the session cwd
+- `/session` - show session stats
+- `/name <name>` - set the session display name
+- `/queue all|one-at-a-time` - set Pi queue mode
+- `/changelog` - print the installed Pi changelog
+- `/steering` - get or set Pi steering mode
+- `/follow-up` - get or set Pi follow-up mode
+- `/model` - map to the client model selector
+- `/thinking` - map to the client thinking selector
 
-Loaded from:
+Skill commands can be enabled in Pi settings and appear as `/skill:skill-name` in compatible ACP clients.
 
-- User commands: `~/.pi/agent/prompts/**/*.md`
-- Project commands: `<cwd>/.pi/prompts/**/*.md`
+## Releases and Updates
 
-#### 2) Built-in commands
+Pied ACP uses its own semantic version stream. The package version lives in [package.json](./package.json), and release tags must match it as `vMAJOR.MINOR.PATCH`.
 
-- `/compact [instructions...]` – run pi compaction (optionally with custom instructions)
-- `/autocompact on|off|toggle` – toggle automatic compaction
-- `/export` – export the current session to HTML in the session `cwd`
-- `/session` – show session stats (tokens/messages/cost/session file)
-- `/name <name>` – set session display name
-- `/queue all|one-at-a-time` – set pi queue mode (unstable feature)
-- `/changelog` – print the installed pi changelog (best-effort)
-- `/steering` - maps to `pi` Steering Mode, get/set
-- `/follow-up` - pats to `pi` Follow-up Mode, get/set
+Publishing a tag such as `v1.0.0` runs the GitHub release workflow, builds and tests the adapter, packs `pi-acp.tgz`, and uploads it to [GitHub Releases](https://github.com/digital-overground/pied-acp/releases).
 
-Other built-in commands:
+At startup, the adapter checks [digital-overground/pied-acp releases](https://github.com/digital-overground/pied-acp/releases) and the upstream Pi npm package. Set `PI_ACP_DISABLE_UPDATE_CHECK=true` to disable those notices.
 
-- `/model` - maps to model selector in Zed
-- `/thinking` - maps to 'mode' selector in Zed
-- `/clear` - not implemented (use ACP client 'new' command)
+## Upstream
 
-#### 3) Skill commands
+This repository remains a GitHub fork of [svkozak/pi-acp](https://github.com/svkozak/pi-acp), so upstream changes can be fetched and merged over time.
 
-- Skill commands can be enabled in pi settings and will appear in the slash command list in ACP client as `/skill:skill-name`.
-
-**Note**: Slash commands provided by pi extensions are not currently supported.
-
-## Authentication (ACP Registry support)
-
-This agent supports **Terminal Auth** for the [ACP Registry](https://agentclientprotocol.com/get-started/registry).
-In Zed, this will show an **Authenticate** banner that launches pi in a terminal.
-Launch pi in a terminal for interactive login/setup:
-
-```bash
-pi-acp --terminal-login
-```
-
-Your ACP client can also invoke this automatically based on the agent's advertised `authMethods`.
+The practical rule for this fork is to keep Pied-specific release/update behavior explicit while preserving the `pi-acp` package surface expected by existing clients.
 
 ## Development
 
-```bash
+```sh
 npm install
-npm run dev        # run from src via tsx
+npm run dev
 npm run build
 npm run lint
-npm run test
+npm test
 ```
 
 Project layout:
 
-- `src/acp/*` – ACP server + translation layer
-- `src/pi-rpc/*` – pi subprocess wrapper (RPC protocol)
+- `src/acp/*` - ACP server and translation layer
+- `src/pi-rpc/*` - Pi subprocess wrapper and RPC protocol bridge
+- `src/pi-extension/*` - bundled Pi extension helpers used by the adapter
 
 ## Limitations
 
-- No ACP filesystem delegation (`fs/*`) and no ACP terminal delegation (`terminal/*`). pi reads/writes and executes locally.
-- MCP servers are accepted in ACP params and stored in session state, but not wired through to pi in this adapter. If you use [pi MCP adapter](https://github.com/nicobailon/pi-mcp-adapter) it will be available in the ACP client.
-- Assistant streaming is currently sent as `agent_message_chunk` (no separate thought stream).
-- Queue is implemented client-side and should work like pi's `one-at-a-time`
-- ~~ACP clients don't yet suport session history, but ACP sessions from `pi-acp` can be `/resume`d in pi directly~~
+- ACP filesystem delegation (`fs/*`) and terminal delegation (`terminal/*`) are not implemented; Pi reads, writes, and executes locally.
+- MCP servers are accepted in ACP params and stored in session state, but they are not wired through to Pi by this adapter.
+- Assistant streaming is currently sent as `agent_message_chunk`.
 
 ## License
 
-MIT (see [LICENSE](LICENSE)).
+MIT. See [LICENSE](./LICENSE).
