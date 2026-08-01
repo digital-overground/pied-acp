@@ -201,3 +201,84 @@ test('PiAcpAgent: setSessionConfigOption maps thought level changes to pi and em
     }
   ])
 })
+
+test('PiAcpAgent: Tree selector opens the bundled Pi tree command and resets to idle', async () => {
+  const conn = new FakeAgentSideConnection()
+  const session = {
+    sessionId: 's1',
+    cwd: process.cwd(),
+    proc: {
+      async getAvailableModels() {
+        return { models: [{ provider: 'test', id: 'alpha', name: 'Alpha' }] }
+      },
+      async getState() {
+        return { thinkingLevel: 'medium', model: { provider: 'test', id: 'alpha' } }
+      },
+      async getCommands() {
+        return { commands: [{ name: '__pi_acp_internal_tree' }] }
+      },
+      prompts: [] as Array<{ message: string; attachments: unknown[] }>,
+      async prompt(message: string, attachments: unknown[] = []) {
+        this.prompts.push({ message, attachments })
+      }
+    }
+  }
+
+  const agent = new PiAcpAgent(asAgentConn(conn), {} as any)
+  ;(agent as any).sessions = new FakeSessions(session) as any
+
+  const result = await agent.setSessionConfigOption({
+    sessionId: 's1',
+    configId: 'pied_tree_action',
+    value: 'browse'
+  } as any)
+
+  assert.deepEqual(session.proc.prompts, [{ message: '/__pi_acp_internal_tree', attachments: [] }])
+  const treeOption = result.configOptions.find(
+    (option): option is (typeof result.configOptions)[number] & { type: 'select' } =>
+      option.id === 'pied_tree_action' && option.type === 'select'
+  )
+
+  assert.ok(treeOption)
+  assert.equal(treeOption.currentValue, 'idle')
+  const browseOption = treeOption.options.find(
+    (option): option is { value: string; name: string } => 'value' in option && option.value === 'browse'
+  )
+
+  assert.equal(browseOption?.name, 'Browse conversation tree...')
+  const branchOption = treeOption.options.find(
+    (option): option is { value: string; name: string } => 'value' in option && option.value === 'branch'
+  )
+
+  assert.equal(branchOption?.name, 'Branch from a message...')
+})
+
+test('PiAcpAgent: Tree selector starts a Pi branch from the selected message', async () => {
+  const conn = new FakeAgentSideConnection()
+  const proc = {
+    prompts: [] as Array<{ message: string; attachments: unknown[] }>,
+    async getAvailableModels() {
+      return { models: [] }
+    },
+    async getState() {
+      return { thinkingLevel: 'medium' }
+    },
+    async getCommands() {
+      return { commands: [{ name: '__pi_acp_internal_tree' }] }
+    },
+    async prompt(message: string, attachments: unknown[] = []) {
+      this.prompts.push({ message, attachments })
+    }
+  }
+  const session = { sessionId: 's1', cwd: process.cwd(), proc }
+  const agent = new PiAcpAgent(asAgentConn(conn), {} as any)
+  ;(agent as any).sessions = new FakeSessions(session) as any
+
+  await agent.setSessionConfigOption({
+    sessionId: 's1',
+    configId: 'pied_tree_action',
+    value: 'branch'
+  } as any)
+
+  assert.deepEqual(proc.prompts, [{ message: '/__pi_acp_internal_tree branch', attachments: [] }])
+})

@@ -1,12 +1,4 @@
-import {
-  PI_ACP_MARK_CLIENT_MESSAGE_COMMAND,
-  PI_ACP_REWIND_CLIENT_MESSAGE_COMMAND,
-  PI_ACP_TREE_COMMAND,
-  PI_ACP_TREE_SELECTION_TITLE,
-  PI_ACP_TREE_SUMMARY_TITLE
-} from '../pi-rpc/tree-command.js'
-
-const CLIENT_MESSAGE_ENTRY_TYPE = 'pi-acp-client-message'
+import { PI_ACP_TREE_COMMAND, PI_ACP_TREE_SELECTION_TITLE, PI_ACP_TREE_SUMMARY_TITLE } from '../pi-rpc/tree-command.js'
 
 type MessageContent = string | Array<{ type?: string; text?: string }>
 
@@ -21,8 +13,6 @@ type SessionEntry = {
   }
   content?: MessageContent
   summary?: string
-  customType?: string
-  data?: unknown
 }
 
 type SessionTreeNode = {
@@ -40,8 +30,6 @@ type TreeCommandContext = {
   sessionManager: {
     getTree(): SessionTreeNode[]
     getLeafId(): string | null
-    getEntries(): SessionEntry[]
-    getEntry(id: string): SessionEntry | undefined
   }
   waitForIdle(): Promise<void>
   navigateTree(
@@ -54,8 +42,6 @@ type TreeCommandContext = {
 }
 
 type PiExtensionApi = {
-  on(event: 'turn_start', handler: (_event: unknown, context: TreeCommandContext) => void | Promise<void>): void
-  appendEntry<T>(customType: string, data: T): void
   registerCommand(
     name: string,
     command: {
@@ -63,11 +49,6 @@ type PiExtensionApi = {
       handler(args: string, context: TreeCommandContext): Promise<void>
     }
   ): void
-}
-
-type ClientMessageEntryData = {
-  clientMessageId: string
-  userEntryId: string
 }
 
 type TreeChoice = {
@@ -162,71 +143,9 @@ function treeChoices(tree: SessionTreeNode[], leafId: string | null): TreeChoice
 }
 
 export default function registerPiAcpTree(pi: PiExtensionApi): void {
-  let pendingClientMessageId: string | undefined
-
-  pi.registerCommand(PI_ACP_MARK_CLIENT_MESSAGE_COMMAND, {
-    description: 'Internal pi-acp client message marker',
-    handler: async args => {
-      const clientMessageId = args.trim()
-      pendingClientMessageId = clientMessageId || undefined
-    }
-  })
-
-  pi.on('turn_start', (_event, ctx) => {
-    if (!pendingClientMessageId) return
-
-    const userEntryId = ctx.sessionManager.getLeafId()
-    if (!userEntryId) {
-      pendingClientMessageId = undefined
-      return
-    }
-
-    pi.appendEntry<ClientMessageEntryData>(CLIENT_MESSAGE_ENTRY_TYPE, {
-      clientMessageId: pendingClientMessageId,
-      userEntryId
-    })
-    pendingClientMessageId = undefined
-  })
-
-  pi.registerCommand(PI_ACP_REWIND_CLIENT_MESSAGE_COMMAND, {
-    description: 'Internal pi-acp message rewind',
-    handler: async (args, ctx) => {
-      await ctx.waitForIdle()
-
-      const clientMessageId = args.trim()
-      if (!clientMessageId) throw new Error('Missing client message ID.')
-
-      const entries = ctx.sessionManager.getEntries()
-      let targetId: string | undefined
-
-      for (let index = entries.length - 1; index >= 0; index -= 1) {
-        const entry = entries[index]
-        if (entry.type !== 'custom' || entry.customType !== CLIENT_MESSAGE_ENTRY_TYPE) continue
-
-        const data = entry.data as Partial<ClientMessageEntryData> | undefined
-        if (data?.clientMessageId === clientMessageId && typeof data.userEntryId === 'string') {
-          targetId = data.userEntryId
-          break
-        }
-      }
-
-      if (!targetId) {
-        const directEntry = ctx.sessionManager.getEntry(clientMessageId)
-        if (directEntry?.type === 'message' && directEntry.message?.role === 'user') {
-          targetId = directEntry.id
-        }
-      }
-
-      if (!targetId) throw new Error(`No Pi user message matches client message ${clientMessageId}.`)
-
-      const result = await ctx.navigateTree(targetId, { summarize: false })
-      if (result.cancelled) throw new Error('Pi cancelled tree navigation.')
-    }
-  })
-
   pi.registerCommand(PI_ACP_TREE_COMMAND, {
-    description: 'Internal pi-acp session tree navigator',
-    handler: async (_args, ctx) => {
+    description: 'Internal pied-acp session tree navigator',
+    handler: async (args, ctx) => {
       await ctx.waitForIdle()
 
       const leafId = ctx.sessionManager.getLeafId()
@@ -285,8 +204,9 @@ export default function registerPiAcpTree(pi: PiExtensionApi): void {
       }
 
       const destination = selected.isUserMessage ? `before “${selected.description}”` : `at “${selected.description}”`
+      const branchMessage = args.trim() === 'branch' ? ' Your next prompt will create a new Pi branch there.' : ''
       ctx.ui.notify(
-        `Pi's active context moved ${destination}. Messages from the abandoned branch remain visible in this Zed view, but Pi will no longer receive them. Reopen the thread to replay only the active branch.`,
+        `Pi's active context moved ${destination}.${branchMessage} Messages from the abandoned branch remain visible in this Zed view, but Pi will no longer receive them. Reopen the thread to replay only the active branch.`,
         'info'
       )
     }

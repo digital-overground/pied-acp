@@ -27,14 +27,8 @@ import { getAuthMethods } from './auth.js'
 import { SessionManager, type PiAcpSession } from './session.js'
 import { SessionStore } from './session-store.js'
 import { PiRpcProcess } from '../pi-rpc/process.js'
-import {
-  PI_ACP_CLIENT_MESSAGE_ID_META,
-  PI_ACP_TREE_COMMAND,
-  PI_ACP_TREE_REWIND_CAPABILITY,
-  PI_ACP_TREE_REWIND_METHOD
-} from '../pi-rpc/tree-command.js'
+import { PI_ACP_TREE_COMMAND } from '../pi-rpc/tree-command.js'
 import { listPiSessions, findPiSession } from './pi-sessions.js'
-import { activeUserMessageEntryIds } from './pi-session-tree.js'
 import { normalizePiAssistantText, normalizePiMessageText } from './translate/pi-messages.js'
 import { toolResultToText } from './translate/pi-tools.js'
 import {
@@ -68,8 +62,12 @@ type AdvertisedModel = {
 const MODEL_CONFIG_ID = 'model'
 const THOUGHT_LEVEL_CONFIG_ID = 'thought_level'
 const PIED_ACP_RELEASE_REPO = process.env.PI_ACP_RELEASE_REPO ?? 'digital-overground/pied-acp'
-const PIED_ACP_RELEASE_TAG_PREFIX = 'pied-v'
+const PIED_ACP_RELEASE_TAG_PREFIX = 'v'
 const UPDATE_CHECK_TIMEOUT_MS = 800
+const TREE_ACTION_CONFIG_ID = 'pied_tree_action'
+const TREE_ACTION_IDLE = 'idle'
+const TREE_ACTION_BROWSE = 'browse'
+const TREE_ACTION_BRANCH = 'branch'
 
 function builtinAvailableCommands(): AvailableCommand[] {
   return [
@@ -151,6 +149,27 @@ export class PiAcpAgent implements ACPAgent {
   constructor(conn: AgentSideConnection, _config?: unknown) {
     this.conn = conn
     void _config
+  }
+
+  private async openTree(session: PiAcpSession, mode: 'browse' | 'branch' = 'browse'): Promise<void> {
+    const data = (await session.proc.getCommands()) as {
+      commands?: Array<{ name?: unknown }>
+    }
+    const commandAvailable = data.commands?.some(command => command.name === PI_ACP_TREE_COMMAND) ?? false
+    if (!commandAvailable) {
+      throw new Error('The bundled Pi tree extension did not load.')
+    }
+
+    const args = mode === 'branch' ? ' branch' : ''
+    await session.proc.prompt(`/${PI_ACP_TREE_COMMAND}${args}`)
+  }
+
+  private showTreeActionSelector(session: PiAcpSession): void {
+    // Zed applies persisted config defaults only from session/new and session/load responses.
+    // Publish this action selector afterward so choosing Browse Tree never reopens it in new sessions.
+    setTimeout(() => {
+      void emitConfigOptionsUpdate(this.conn, session.sessionId, session.proc)
+    }, 0)
   }
 
   private cleanupFailedNewSession(sessionId: string, state?: any | null): void {
@@ -281,9 +300,6 @@ export class PiAcpAgent implements ACPAgent {
           // Enables a native session picker in clients that support it.
           list: {},
           delete: {}
-        },
-        _meta: {
-          [PI_ACP_TREE_REWIND_CAPABILITY]: true
         }
       }
     }
@@ -415,6 +431,7 @@ export class PiAcpAgent implements ACPAgent {
       if (preludeText) session.sendStartupInfoIfPending()
       void session.sendUsageUpdate()
     }, 0)
+    this.showTreeActionSelector(session)
 
     // Advertise slash commands (ACP: available_commands_update)
     // Important: some clients (e.g. Zed) will ignore notifications for an unknown sessionId.
@@ -475,15 +492,7 @@ export class PiAcpAgent implements ACPAgent {
 
       if (cmd === 'tree') {
         try {
-          const data = (await session.proc.getCommands()) as {
-            commands?: Array<{ name?: unknown }>
-          }
-          const commandAvailable = data.commands?.some(command => command.name === PI_ACP_TREE_COMMAND) ?? false
-          if (!commandAvailable) {
-            throw new Error('The bundled Pi tree extension did not load.')
-          }
-
-          await session.proc.prompt(`/${PI_ACP_TREE_COMMAND}`)
+          await this.openTree(session)
         } catch (error: unknown) {
           const message = error instanceof Error ? error.message : String(error)
           await this.conn.sessionUpdate({
@@ -931,11 +940,7 @@ export class PiAcpAgent implements ACPAgent {
       }
     }
 
-    const clientMessageId =
-      typeof params._meta?.[PI_ACP_CLIENT_MESSAGE_ID_META] === 'string'
-        ? params._meta[PI_ACP_CLIENT_MESSAGE_ID_META]
-        : undefined
-    const result = await session.prompt(message, images, clientMessageId)
+    const result = await session.prompt(message, images)
 
     // ACP StopReason does not include "error"; if pi fails we map to end_turn for now,
     // unless we know this was a cancellation.
@@ -949,22 +954,6 @@ export class PiAcpAgent implements ACPAgent {
     const session = this.sessions.maybeGet(params.sessionId)
     if (!session) return
     await session.cancel()
-  }
-
-  async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (method !== PI_ACP_TREE_REWIND_METHOD) {
-      throw RequestError.methodNotFound(method)
-    }
-
-    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : null
-    const clientMessageId = typeof params.clientMessageId === 'string' ? params.clientMessageId : null
-    if (!sessionId || !clientMessageId) {
-      throw RequestError.invalidParams('sessionId and clientMessageId are required.')
-    }
-
-    const session = await this.restoreSession(sessionId)
-    await session.proc.rewindClientMessage(clientMessageId)
-    return { rewound: true }
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
@@ -1035,35 +1024,20 @@ export class PiAcpAgent implements ACPAgent {
     // Replay full conversation history.
     const data = (await proc.getMessages()) as any
     const messages = Array.isArray(data?.messages) ? data.messages : []
-    const userMessageEntryIds = activeUserMessageEntryIds(stored.sessionFile)
-    let userMessageIndex = 0
-
     for (const m of messages) {
       const role = String(m?.role ?? '')
 
       if (role === 'user') {
         const text = normalizePiMessageText(m?.content)
         if (text) {
-          const messageId = userMessageEntryIds[userMessageIndex]
           await this.conn.sessionUpdate({
             sessionId: session.sessionId,
             update: {
               sessionUpdate: 'user_message_chunk',
-              content: { type: 'text', text },
-              ...(messageId
-                ? {
-                    messageId,
-                    _meta: {
-                      piAcp: {
-                        clientMessageId: messageId
-                      }
-                    }
-                  }
-                : {})
+              content: { type: 'text', text }
             }
           })
         }
-        userMessageIndex += 1
       }
 
       if (role === 'assistant') {
@@ -1187,6 +1161,7 @@ export class PiAcpAgent implements ACPAgent {
         })
       })()
     }, 0)
+    this.showTreeActionSelector(session)
 
     return response
   }
@@ -1271,6 +1246,14 @@ export class PiAcpAgent implements ACPAgent {
           currentModeId: params.value
         }
       })
+    } else if (configId === TREE_ACTION_CONFIG_ID) {
+      if (params.value === TREE_ACTION_BROWSE) {
+        await this.openTree(session)
+      } else if (params.value === TREE_ACTION_BRANCH) {
+        await this.openTree(session, 'branch')
+      } else if (params.value !== TREE_ACTION_IDLE) {
+        throw RequestError.invalidParams(`Unknown tree action: ${params.value}`)
+      }
     } else {
       throw RequestError.invalidParams(`Unknown config option: ${configId}`)
     }
@@ -1325,7 +1308,8 @@ async function getThinkingState(
 
 async function getSessionConfiguration(
   proc: PiRpcProcess,
-  pre?: { state?: any | null; availableModels?: any | null }
+  pre?: { state?: any | null; availableModels?: any | null },
+  options: { includeTreeAction?: boolean } = {}
 ): Promise<{
   configOptions: SessionConfigOption[]
   models: {
@@ -1344,7 +1328,11 @@ async function getSessionConfiguration(
   const [models, modes] = await Promise.all([getModelState(proc, pre), getThinkingState(proc, { state: pre?.state })])
 
   return {
-    configOptions: buildConfigOptions({ models, modes }),
+    configOptions: buildConfigOptions({
+      models,
+      modes,
+      includeTreeAction: options.includeTreeAction ?? false
+    }),
     models,
     modes
   }
@@ -1363,6 +1351,7 @@ function buildConfigOptions(state: {
     }>
     currentModeId: string
   }
+  includeTreeAction: boolean
 }): SessionConfigOption[] {
   const configOptions: SessionConfigOption[] = [
     {
@@ -1393,6 +1382,34 @@ function buildConfigOptions(state: {
         name: model.name,
         description: model.description ?? null
       }))
+    })
+  }
+
+  if (state.includeTreeAction) {
+    configOptions.push({
+      type: 'select',
+      id: TREE_ACTION_CONFIG_ID,
+      category: '_pied_action',
+      name: 'Tree',
+      description: 'Browse the Pi conversation tree and continue from an earlier message',
+      currentValue: TREE_ACTION_IDLE,
+      options: [
+        {
+          value: TREE_ACTION_IDLE,
+          name: 'Tree',
+          description: 'Choose a conversation-tree action'
+        },
+        {
+          value: TREE_ACTION_BROWSE,
+          name: 'Browse conversation tree...',
+          description: 'Select an earlier message or branch to continue from'
+        },
+        {
+          value: TREE_ACTION_BRANCH,
+          name: 'Branch from a message...',
+          description: 'Select an earlier message, then send a new prompt on a new Pi branch'
+        }
+      ]
     })
   }
 
@@ -1471,7 +1488,7 @@ async function emitConfigOptionsUpdate(
   sessionId: string,
   proc: PiRpcProcess
 ): Promise<SessionConfigOption[]> {
-  const { configOptions } = await getSessionConfiguration(proc)
+  const { configOptions } = await getSessionConfiguration(proc, undefined, { includeTreeAction: true })
 
   await conn.sessionUpdate({
     sessionId,
@@ -1558,7 +1575,7 @@ async function buildAdapterUpdateNotice(): Promise<string | null> {
     if (!latest || !isSemver(latest)) return null
     if (compareSemver(latest, installed) <= 0) return null
 
-    return `New version available: pied ACP v${latest} (installed v${installed}). Run: \`npm install -g https://github.com/${PIED_ACP_RELEASE_REPO}/releases/latest/download/pi-acp.tgz\``
+    return `New version available: pied ACP v${latest} (installed v${installed}). Run: \`npm install -g @digital-overground/pied-acp@latest\``
   } catch {
     return null
   }
@@ -1786,5 +1803,5 @@ function readNearestPackageJson(metaUrl: string): {
   } catch {
     // ignore
   }
-  return { name: 'pi-acp', version: '0.0.0' }
+  return { name: '@digital-overground/pied-acp', version: '0.0.0' }
 }

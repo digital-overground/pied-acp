@@ -23,7 +23,7 @@ test('PiAcpAgent: quietStartup=true disables startup info generation/emission', 
   process.env.PI_CODING_AGENT_DIR = dir
   process.env.PI_ACP_DISABLE_UPDATE_CHECK = 'true'
 
-  // Spy on setTimeout calls (agent schedules startup info + available commands)
+  // Spy on setTimeout calls (startup info, tree selector, and available commands).
   const realSetTimeout = globalThis.setTimeout
   const timeouts: Array<unknown> = []
   ;(globalThis as any).setTimeout = (fn: unknown, _ms?: number) => {
@@ -70,10 +70,10 @@ test('PiAcpAgent: quietStartup=true disables startup info generation/emission', 
     if (startupInfo) {
       assert.match(startupInfo, /New version available/)
       assert.equal(setStartupInfoCalled, true)
-      assert.equal(timeouts.length, 2)
+      assert.equal(timeouts.length, 3)
     } else {
       assert.equal(setStartupInfoCalled, false)
-      assert.equal(timeouts.length, 2)
+      assert.equal(timeouts.length, 3)
     }
   } finally {
     ;(globalThis as any).setTimeout = realSetTimeout
