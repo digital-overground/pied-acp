@@ -1,37 +1,81 @@
 # Pied ACP
 
-Pied ACP is Digital Overground's public fork and release stream for `pi-acp`, an [Agent Client Protocol](https://agentclientprotocol.com/overview/introduction) adapter for the [`pi`](https://github.com/earendil-works/pi) coding agent.
+Pied's [Agent Client Protocol](https://agentclientprotocol.com/overview/introduction) adapter for the [`pi`](https://github.com/earendil-works/pi) coding agent.
 
-The package and executable remain named `pi-acp` for upstream compatibility. The adapter speaks ACP JSON-RPC 2.0 over stdio to clients such as Pied IDE or Zed, starts `pi --mode rpc`, and bridges messages, tool calls, permissions, sessions, and commands between the two.
+`pied-acp` communicates ACP JSON-RPC 2.0 over stdio to an ACP client such as Zed and spawns `pi --mode rpc`, bridging requests and events between the two.
 
-## Install
+## Status
 
-Install the Pi coding agent first:
+This is an MVP-style adapter intended to be useful today and easy to iterate on. Some ACP features may be not implemented or are not supported (see [Limitations](#limitations)). Development is centered around [Zed](https://zed.dev) editor support, other clients may have varying levels of compatibility.
 
-```sh
+Expect some minor breaking changes.
+
+## Features
+
+- Streams assistant output as ACP `agent_message_chunk`
+- Maps pi tool execution to ACP `tool_call` / `tool_call_update`
+  - Tool call locations are surfaced when available for ACP clients that support opening the referenced file/context
+  - Relative file paths from pi are resolved against the session cwd before being emitted as ACP tool locations, which enables follow-along features in clients like Zed
+  - For `edit`, `pied-acp` attempts to infer a 1-based line number from a unique `oldText` match in the pre-edit file snapshot and includes it in the emitted tool location when possible
+  - For `edit`, `pied-acp` snapshots the file before the tool runs and emits an ACP **structured diff** (`oldText`/`newText`) on completion when possible
+- Session persistence
+  - pi stores its own sessions in `~/.pi/agent/sessions/...`
+  - `pied-acp` stores a small mapping file at `~/.pi/pied-acp/session-map.json` so `session/load` can reattach to a previous pi session file
+- Slash commands
+  - Loads file-based slash commands compatible with pi’s conventions
+  - Adds a small set of built-in commands for headless/editor usage
+  - Supports skill commands (if enabled in pi settings, they appear as `/skill:skill-name` in the ACP client)
+- Skills are loaded by pi directly and are available in ACP sessions
+- (Zed) `pied-acp` emits “startup info” block into the session (pi version, context, skills, prompts, extensions - similar to `pi` in the terminal). You can disable it by setting `quietStartup: true` in pi settings (`~/.pi/agent/settings.json` or `<project>/.pi/settings.json`). When `quietStartup` is enabled, `pied-acp` will still emit a 'New version available' message if the installed pi version is outdated.
+- (Zed) Session history is supported in Zed starting with [`v0.225.0`](https://zed.dev/releases/preview/0.225.0). Session loading / history maps to pi's session files. Sessions can be resumed both in `pi` and in the ACP client.
+
+## Prerequisites
+
+Make sure pi is installed
+
+```bash
 npm install -g @earendil-works/pi-coding-agent
 ```
 
-Requirements:
+- Node.js 22+
+- `pi` installed and available on your `PATH` (the adapter runs the `pi` executable)
+- Configure `pi` separately for your model providers/API keys
+
+## Install
+
+### Add Pied ACP to [Zed](https://zed.dev/docs/agents/external-agents/)
+
+Use `npx` so each new ACP process resolves the published package:
 
 - Node.js 22+
 - `pi` on your `PATH`
 - Pi configured for your model providers and API keys
 
-Install the latest Pied ACP release:
-
-```sh
-npm install -g https://github.com/digital-overground/pied-acp/releases/latest/download/pi-acp.tgz
+```json
+{
+  "agent_servers": {
+    "pied": {
+      "type": "custom",
+      "command": "npx",
+      "args": ["--yes", "@digital-overground/pied-acp@latest"],
+      "env": {}
+    }
+  }
+}
 ```
 
-Add the adapter to Pied IDE or Zed:
+#### Global install
+
+```bash
+npm install -g @digital-overground/pied-acp
+```
 
 ```json
 {
   "agent_servers": {
-    "pi": {
+    "pied": {
       "type": "custom",
-      "command": "pi-acp",
+      "command": "pied-acp",
       "args": [],
       "env": {}
     }
@@ -44,10 +88,10 @@ You can also run the registry/npm-published adapter with `npx`; verify the sourc
 ```json
 {
   "agent_servers": {
-    "pi": {
+    "pied": {
       "type": "custom",
-      "command": "npx",
-      "args": ["-y", "pi-acp"],
+      "command": "node",
+      "args": ["/path/to/pied-acp/dist/index.js"],
       "env": {}
     }
   }
@@ -56,15 +100,9 @@ You can also run the registry/npm-published adapter with `npx`; verify the sourc
 
 ## Features
 
-- Streams assistant output as ACP `agent_message_chunk`
-- Maps Pi tool execution to ACP `tool_call` and `tool_call_update`
-- Emits file locations and structured edit/write diffs when enough file context is available
-- Persists ACP-to-Pi session mappings in `~/.pi/pi-acp/session-map.json`
-- Loads Pi prompt files from `~/.pi/agent/prompts/**/*.md` and `<cwd>/.pi/prompts/**/*.md`
-- Exposes adapter-side slash commands for editor usage
-- Supports Zed terminal auth metadata through `pi-acp --terminal-login`
-- Checks for newer Pied ACP and Pi releases at startup
-- Supports session history in compatible ACP clients
+- `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true` advertises ACP `promptCapabilities.embeddedContext` support to the client.
+- Default: unset/any other value means `false`.
+- When disabled, compliant ACP clients should avoid sending embedded `resource` blocks. If they send them anyway, `pied-acp` still degrades gracefully by converting them into plain-text prompt context.
 
 ## Configuration
 
@@ -80,10 +118,10 @@ Example:
 ```json
 {
   "agent_servers": {
-    "pi": {
+    "pied": {
       "type": "custom",
-      "command": "pi-acp",
-      "args": [],
+      "command": "node",
+      "args": ["/path/to/pied-acp/dist/index.js"],
       "env": {
         "PI_ACP_ENABLE_EMBEDDED_CONTEXT": "true"
       }
@@ -94,7 +132,7 @@ Example:
 
 ## Slash Commands
 
-Built-in adapter commands:
+`pied-acp` supports slash commands:
 
 - `/compact [instructions...]` - run Pi compaction with optional custom instructions
 - `/autocompact on|off|toggle` - toggle automatic compaction
@@ -122,7 +160,21 @@ At startup, the adapter checks [digital-overground/pied-acp releases](https://gi
 
 This repository remains a GitHub fork of [svkozak/pi-acp](https://github.com/svkozak/pi-acp), so upstream changes can be fetched and merged over time.
 
-The practical rule for this fork is to keep Pied-specific release/update behavior explicit while preserving the `pi-acp` package surface expected by existing clients.
+- Skill commands can be enabled in pi settings and will appear in the slash command list in ACP client as `/skill:skill-name`.
+
+**Note**: Slash commands provided by pi extensions are not currently supported.
+
+## Authentication
+
+This agent supports **Terminal Auth** for ACP clients that implement it.
+In Zed, this will show an **Authenticate** banner that launches pi in a terminal.
+Launch pi in a terminal for interactive login/setup:
+
+```bash
+pied-acp --terminal-login
+```
+
+Your ACP client can also invoke this automatically based on the agent's advertised `authMethods`.
 
 ## Development
 
@@ -140,11 +192,23 @@ Project layout:
 - `src/pi-rpc/*` - Pi subprocess wrapper and RPC protocol bridge
 - `src/pi-extension/*` - bundled Pi extension helpers used by the adapter
 
+## Releases
+
+All changes enter `main` through pull requests and must pass the required `quality` check. Use Conventional Commit titles and squash merges:
+
+- `fix:` creates a patch release
+- `feat:` creates a minor release
+- `feat!:` or a `BREAKING CHANGE:` footer creates a major release
+
+After changes merge, Release Please opens or updates a release pull request containing the version bump and changelog. Merging that pull request creates the version tag and GitHub Release, reruns the package quality checks, and publishes `@digital-overground/pied-acp` to npm through trusted publishing.
+
 ## Limitations
 
-- ACP filesystem delegation (`fs/*`) and terminal delegation (`terminal/*`) are not implemented; Pi reads, writes, and executes locally.
-- MCP servers are accepted in ACP params and stored in session state, but they are not wired through to Pi by this adapter.
-- Assistant streaming is currently sent as `agent_message_chunk`.
+- No ACP filesystem delegation (`fs/*`) and no ACP terminal delegation (`terminal/*`). pi reads/writes and executes locally.
+- MCP servers are accepted in ACP params and stored in session state, but not wired through to pi in this adapter. If you use [pi MCP adapter](https://github.com/nicobailon/pi-mcp-adapter) it will be available in the ACP client.
+- Assistant streaming is currently sent as `agent_message_chunk` (no separate thought stream).
+- Queue is implemented client-side and should work like pi's `one-at-a-time`
+- ACP session history can be resumed in pi directly with `/resume`.
 
 ## License
 

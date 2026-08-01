@@ -7,7 +7,7 @@ import { join } from 'node:path'
  * We intentionally keep this separate from pi's own ~/.pi/agent/* directory.
  */
 export function getPiAcpDir(): string {
-  return join(homedir(), '.pi', 'pi-acp')
+  return join(homedir(), '.pi', 'pied-acp')
 }
 
 export function getPiAcpSessionMapPath(): string {

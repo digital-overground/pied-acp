@@ -14,7 +14,7 @@ class FakeStore {
 }
 
 test('PiAcpAgent: does not emit startup info on loadSession', async () => {
-  // spy on timers (commands update is scheduled)
+  // Spy on timers (tree selector and commands update are scheduled).
   const realSetTimeout = globalThis.setTimeout
   const timeouts: Array<unknown> = []
   ;(globalThis as any).setTimeout = (fn: unknown, _ms?: number) => {
@@ -43,8 +43,7 @@ test('PiAcpAgent: does not emit startup info on loadSession', async () => {
 
     assert.equal((res as any)?._meta?.piAcp?.startupInfo, null)
 
-    // Only available_commands_update should be scheduled.
-    assert.equal(timeouts.length, 1)
+    assert.equal(timeouts.length, 2)
   } finally {
     ;(globalThis as any).setTimeout = realSetTimeout
     PiRpcProcess.spawn = originalSpawn

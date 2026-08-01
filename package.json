@@ -1,12 +1,12 @@
 {
-  "name": "pi-acp",
+  "name": "@digital-overground/pied-acp",
   "version": "1.0.0",
-  "description": "ACP adapter for pi coding agent",
+  "description": "Pied ACP adapter for the pi coding agent",
   "license": "MIT",
-  "author": "Sergii Kozak <svkozak@gmail.com>",
+  "author": "Digital Overground",
   "repository": {
     "type": "git",
-    "url": "https://github.com/digital-overground/pied-acp.git"
+    "url": "git+https://github.com/digital-overground/pied-acp.git"
   },
   "publishConfig": {
     "access": "public",
@@ -23,12 +23,12 @@
     "adapter"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "pi-acp": "dist/index.js"
+    "pied-acp": "dist/index.js"
   },
   "files": [
     "dist"
@@ -38,12 +38,14 @@
     "build": "tsup",
     "start": "node dist/index.js",
     "format": "prettier . --write",
+    "format:check": "prettier . --check",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node --import tsx --test test/**/*.test.ts",
+    "quality": "npm run format:check && npm run typecheck && npm run lint && npm test && npm run build",
     "smoke": "node scripts/smoke-acp.mjs",
     "prepack": "npm run build",
-    "prepublishOnly": "npm run test && npm run build"
+    "prepublishOnly": "npm run quality"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^0.26.0",

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "c09a5e53ad0c583ce3d04fa7a80b14aeff77289f",
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "package-name": "@digital-overground/pied-acp",
+      "include-component-in-tag": false
+    }
+  }
+}

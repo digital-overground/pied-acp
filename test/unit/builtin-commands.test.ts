@@ -1,10 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PiAcpAgent } from '../../src/acp/agent.js'
-import {
-  PI_ACP_TREE_COMMAND,
-  PI_ACP_TREE_REWIND_METHOD
-} from '../../src/pi-rpc/tree-command.js'
+import { PI_ACP_TREE_COMMAND } from '../../src/pi-rpc/tree-command.js'
 import { FakeAgentSideConnection, FakePiRpcProcess, asAgentConn } from '../helpers/fakes.js'
 
 class FakeSessions {
@@ -95,19 +92,4 @@ test('PiAcpAgent: /tree does not send an unloaded internal command to the model'
   assert.equal(res.stopReason, 'end_turn')
   assert.equal(proc.prompts.length, 0)
   assert.match((conn.updates.at(-1) as any).update.content.text, /tree extension did not load/i)
-})
-
-test('PiAcpAgent: tree rewind extension method delegates to Pi', async () => {
-  const conn = new FakeAgentSideConnection()
-  const proc = new FakePiRpcProcess()
-  const agent = new PiAcpAgent(asAgentConn(conn))
-  ;(agent as any).sessions = new FakeSessions({ sessionId: 's1', proc, fileCommands: [] }) as any
-
-  const response = await agent.extMethod(PI_ACP_TREE_REWIND_METHOD, {
-    sessionId: 's1',
-    clientMessageId: 'zed-message-1'
-  })
-
-  assert.deepEqual(response, { rewound: true })
-  assert.deepEqual(proc.rewoundClientMessages, ['zed-message-1'])
 })

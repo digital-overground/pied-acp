@@ -49,7 +49,6 @@ type PendingTurn = {
 type QueuedTurn = {
   message: string
   images: unknown[]
-  clientMessageId?: string
   resolve: (reason: StopReason) => void
   reject: (err: unknown) => void
 }
@@ -381,12 +380,12 @@ export class PiAcpSession {
     }
   }
 
-  async prompt(message: string, images: unknown[] = [], clientMessageId?: string): Promise<StopReason> {
+  async prompt(message: string, images: unknown[] = []): Promise<StopReason> {
     // pi RPC mode disables slash command expansion, so we do it here.
     const expandedMessage = expandSlashCommand(message, this.fileCommands)
 
     const turnPromise = new Promise<StopReason>((resolve, reject) => {
-      const queued: QueuedTurn = { message: expandedMessage, images, clientMessageId, resolve, reject }
+      const queued: QueuedTurn = { message: expandedMessage, images, resolve, reject }
 
       // If a turn is already running, enqueue.
       if (this.pendingTurn) {
@@ -533,9 +532,7 @@ export class PiAcpSession {
     // Kick off pi, but completion is determined by pi events, not the RPC response.
     // Important: pi may emit multiple `turn_end` events (e.g. when the model requests tools).
     // The full prompt is finished when we see `agent_end`.
-    const prompt = t.clientMessageId
-      ? this.proc.markClientMessage(t.clientMessageId).then(() => this.proc.prompt(t.message, t.images))
-      : this.proc.prompt(t.message, t.images)
+    const prompt = this.proc.prompt(t.message, t.images)
 
     prompt.catch(err => {
       // If the subprocess errors before we get an `agent_end`, treat as error unless cancelled.
